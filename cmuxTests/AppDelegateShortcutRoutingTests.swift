@@ -2364,6 +2364,62 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
         XCTAssertEqual(workspace.panels.count, panelCountBefore)
     }
 
+    func testCmdPhysicalCommaOnDvorakQwertyCommandFiresCloseTab() {
+        // Regression: on "Dvorak - QWERTY ⌘", pressing the physical comma key
+        // (dvorak "w") with Cmd produced Settings (Cmd+,) because macOS hands the
+        // QWERTY-translated "," as event.charactersIgnoringModifiers. The user's
+        // keyboard types "w" at that position, so Cmd+W (close tab) should fire.
+        guard let appDelegate = AppDelegate.shared else {
+            XCTFail("Expected AppDelegate.shared")
+            return
+        }
+
+        // Simulate "Dvorak - QWERTY ⌘": physical comma types "w" without modifiers,
+        // but produces "," under Cmd (the layout's QWERTY override).
+        appDelegate.shortcutLayoutCharacterProvider = { keyCode, modifierFlags in
+            guard keyCode == 43 else { return nil } // kVK_ANSI_Comma
+            return modifierFlags.contains(.command) ? "," : "w"
+        }
+        defer {
+            appDelegate.shortcutLayoutCharacterProvider = KeyboardLayout.character(forKeyCode:modifierFlags:)
+        }
+
+        let windowId = appDelegate.createMainWindow()
+        defer { closeWindow(withId: windowId) }
+
+        guard let window = window(withId: windowId) else {
+            XCTFail("Expected test window")
+            return
+        }
+
+        withTemporaryShortcut(action: .closeTab) {
+            guard let event = NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [.command],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber,
+                context: nil,
+                characters: ",",
+                charactersIgnoringModifiers: ",",
+                isARepeat: false,
+                keyCode: 43 // kVK_ANSI_Comma
+            ) else {
+                XCTFail("Failed to construct Dvorak-QWERTY-⌘ Cmd+physical-comma event")
+                return
+            }
+
+#if DEBUG
+            XCTAssertTrue(
+                appDelegate.debugHandleCustomShortcut(event: event),
+                "Cmd+physical-comma on Dvorak (types 'w') should fire Cmd+W close-tab"
+            )
+#else
+            XCTFail("debugHandleCustomShortcut is only available in DEBUG")
+#endif
+        }
+    }
+
     func testCmdIStillTriggersShowNotificationsShortcut() {
         guard let appDelegate = AppDelegate.shared else {
             XCTFail("Expected AppDelegate.shared")

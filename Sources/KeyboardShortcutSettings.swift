@@ -1333,6 +1333,21 @@ struct ShortcutStroke: Equatable {
         let flags = Self.normalizedModifierFlags(from: modifierFlags)
         guard flags == self.modifierFlags else { return false }
 
+        // When the active layout applies a Cmd-translation (e.g. "Dvorak - QWERTY ⌘"
+        // rewrites physical comma to ","), the raw event character is the translated
+        // char but the user means the typing-layer char. Prefer the typing-layer
+        // interpretation so Cmd shortcuts follow the same layout as typing —
+        // Cmd+physical-comma on Dvorak fires Cmd+W (types "w"), not Cmd+, (Settings).
+        let effectiveEventCharacter: String? = {
+            guard flags.contains(.command), !flags.contains(.control),
+                  let typingLayer = layoutCharacterProvider(keyCode, []),
+                  let commandLayer = layoutCharacterProvider(keyCode, modifierFlags),
+                  typingLayer != commandLayer else {
+                return eventCharacter
+            }
+            return typingLayer
+        }()
+
         let shortcutKey = key.lowercased()
         if Self.usesDirectKeyCodeMatching(shortcutKey) {
             guard let expectedKeyCode = self.keyCode ?? Self.keyCodeForShortcutKey(shortcutKey) else {
@@ -1346,7 +1361,7 @@ struct ShortcutStroke: Equatable {
         }
 
         if Self.shortcutCharacterMatches(
-            eventCharacter: eventCharacter,
+            eventCharacter: effectiveEventCharacter,
             shortcutKey: shortcutKey,
             applyShiftSymbolNormalization: flags.contains(.shift),
             eventKeyCode: keyCode
@@ -1354,8 +1369,8 @@ struct ShortcutStroke: Equatable {
             return true
         }
 
-        let hasEventChars = !(eventCharacter?.isEmpty ?? true)
-        let eventCharsAreASCII = eventCharacter?.allSatisfy(\.isASCII) ?? true
+        let hasEventChars = !(effectiveEventCharacter?.isEmpty ?? true)
+        let eventCharsAreASCII = effectiveEventCharacter?.allSatisfy(\.isASCII) ?? true
         let shortcutKeyIsDigit = shortcutKey.count == 1 && shortcutKey.first?.isNumber == true
         if shortcutKeyIsDigit,
            hasEventChars,
@@ -1371,7 +1386,10 @@ struct ShortcutStroke: Equatable {
             return false
         }
 
-        let layoutCharacter = layoutCharacterProvider(keyCode, modifierFlags)
+        // Query the typing-layer character (no modifiers) so "Dvorak - QWERTY ⌘"
+        // users get dvorak-first matching for symbol keys too — otherwise Cmd+physical-W
+        // would match the "," shortcut via the Cmd-translated layout character.
+        let layoutCharacter = layoutCharacterProvider(keyCode, [])
         if Self.shortcutCharacterMatches(
             eventCharacter: layoutCharacter,
             shortcutKey: shortcutKey,
